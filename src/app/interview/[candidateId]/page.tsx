@@ -21,6 +21,7 @@ interface Meta {
   daysCovered: number[];
   topicsCovered: string[];
   difficulty: string;
+  state?: string;
 }
 
 export default function InterviewPage() {
@@ -47,6 +48,11 @@ export default function InterviewPage() {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const startedRef = useRef(false);
+  // Carries the server's session state snapshot forward across requests. This is what
+  // lets the interview survive on serverless platforms where consecutive API calls can
+  // land on different, memory-isolated instances — see the comment in
+  // src/app/api/interview/route.ts for the full explanation.
+  const clientStateRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -86,7 +92,10 @@ export default function InterviewPage() {
           return;
         }
         setMessages([{ role: "interviewer", text: startData.reply }]);
-        if (startData.meta) setMeta(startData.meta);
+        if (startData.meta) {
+          setMeta(startData.meta);
+          clientStateRef.current = startData.meta.state;
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to start interview.");
       } finally {
@@ -110,7 +119,11 @@ export default function InterviewPage() {
       const res = await fetch("/api/interview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: sessionIdRef.current, message: text }),
+        body: JSON.stringify({
+          sessionId: sessionIdRef.current,
+          message: text,
+          clientState: clientStateRef.current,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -124,7 +137,10 @@ export default function InterviewPage() {
         setFeedback(data.feedback);
       } else {
         setMessages((prev) => [...prev, { role: "interviewer", text: data.reply }]);
-        if (data.meta) setMeta(data.meta);
+        if (data.meta) {
+          setMeta(data.meta);
+          clientStateRef.current = data.meta.state;
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Network error.");

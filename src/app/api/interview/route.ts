@@ -10,8 +10,18 @@ export const runtime = "nodejs";
 
 /**
  * Additive UI metadata, beyond the required `reply`/`done`/`feedback` contract fields.
- * Purely informational for the frontend progress display — never required by, and never
- * a substitute for, the fields defined in the Technical Specification.
+ * Purely informational for the frontend — never required by, and never a substitute
+ * for, the fields defined in the Technical Specification.
+ *
+ * `state` carries the full serialized InterviewState back to the client. This is what
+ * makes the API resilient on serverless platforms (e.g. Vercel), where consecutive
+ * requests for the same session are not guaranteed to hit the same running process: the
+ * in-memory session store (`src/lib/store.ts`) is process-local, so a "conversation
+ * turn" request that lands on a different instance than the one that handled "start"
+ * would otherwise see an unknown sessionId. By having the client echo `state` back on
+ * each turn, the server can transparently rehydrate the session from the request itself
+ * whenever the in-memory store doesn't have it, with no change to the required
+ * sessionId/message/reply/done/feedback contract.
  */
 function buildMeta(state: InterviewState) {
   return {
@@ -19,7 +29,36 @@ function buildMeta(state: InterviewState) {
     daysCovered: state.daysCovered,
     topicsCovered: state.topicsCovered,
     difficulty: state.difficulty,
+    state: JSON.stringify(state),
   };
+}
+
+/**
+ * Best-effort rehydration of an InterviewState from a client-supplied snapshot. Only
+ * used as a fallback when the in-memory store doesn't have the session (i.e. the
+ * request landed on a different serverless instance than the one that last held it).
+ * Lightly validated — this is session/UI state, not an auth boundary — but we still
+ * confirm it looks like our own shape and matches the sessionId being requested before
+ * trusting it.
+ */
+function tryRehydrateState(raw: unknown, expectedSessionId: string): InterviewState | null {
+  if (typeof raw !== "string" || raw.length === 0) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<InterviewState>;
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      parsed.sessionId === expectedSessionId &&
+      typeof parsed.candidateId === "string" &&
+      Array.isArray(parsed.questionsAsked) &&
+      Array.isArray(parsed.candidatePlan)
+    ) {
+      return parsed as InterviewState;
+    }
+  } catch {
+    // Not valid JSON, or didn't match the shape — fall through to null.
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -59,6 +98,10 @@ const startRequestSchema = z.object({
 const turnRequestSchema = z.object({
   sessionId: z.string().min(1),
   message: z.string(),
+  // Additive, optional: echoes back the `meta.state` from a prior response so the
+  // session can be rehydrated if the in-memory store doesn't have it. Absent entirely
+  // for any client that only implements the required { sessionId, message } contract.
+  clientState: z.string().optional(),
 });
 
 // ---------------------------------------------------------------------------
@@ -128,9 +171,9 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    const { sessionId, message } = parsed.data;
+    const { sessionId, message, clientState } = parsed.data;
 
-    const state = getSession(sessionId);
+    const state = getSession(sessionId) ?? tryRehydrateState(clientState, sessionId);
     if (!state) {
       return NextResponse.json(
         { error: `Unknown or expired sessionId: '${sessionId}'. Start a new interview first.` },
