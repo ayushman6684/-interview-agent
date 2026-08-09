@@ -78,6 +78,45 @@ confirming the correct working directory, fully restarting the dev server, and (
 revoking and rotating an API key the user had accidentally pasted in plaintext into the
 chat.
 
+## 6. Deployment: session persistence on serverless (Vercel)
+
+Symptom reported live in production: `Unknown or expired sessionId` errors mid-interview
+on the deployed Vercel site, despite working correctly in local development.
+
+Root cause: the interview session store (`src/lib/store.ts`) was an in-memory
+`Map`, scoped to a single running Node process. That's correct for local `next dev`
+(one long-lived process) but not for Vercel's serverless functions, where consecutive
+requests for the same session are not guaranteed to land on the same execution
+instance — a "start interview" request and the following "answer this question" request
+can be handled by two different, memory-isolated instances, so the second one has no
+record of the session the first one created.
+
+Fix: rather than adding external infrastructure (Redis/KV) under deadline, made each API
+response carry a serialized snapshot of the full `InterviewState` in an additive
+`meta.state` field, and had the frontend echo it back as an optional `clientState` field
+on each subsequent turn. The server now falls back to rehydrating state from that
+snapshot whenever the in-memory store doesn't have the session. This keeps the required
+Technical Specification contract ({sessionId, message} in, {reply, done, feedback} out)
+completely unchanged — the resilience mechanism rides entirely in additive fields — while
+making the API self-healing regardless of which serverless instance handles a given
+request. Changed files: `src/app/api/interview/route.ts` (added `tryRehydrateState()` and
+the `meta.state` field) and `src/app/interview/[candidateId]/page.tsx` (carries and
+echoes `clientState` via a ref).
+
+## 7. Deployment debugging (no further code changes)
+
+The remainder of the deployment process surfaced environment/tooling issues rather than
+application bugs: a `.gitignore` pattern that accidentally excluded `.env.local.example`
+(fixed to list `.env`, `.env.local`, `.env*.local` on separate lines instead of one
+combined pattern); a stray git repository rooted at the user's Windows home directory
+that silently took over `git status`/`git add` for the project folder until a repo was
+initialized directly inside the project directory instead; a real API key that briefly
+ended up committed in `.env.local.example` and was caught by GitHub's push-protection
+secret scanner before it reached the remote (key was rotated as a precaution); and
+repeated Key/Value field mix-ups when entering environment variables in the Vercel
+dashboard UI, resolved by screenshot-verifying each field before saving. None of these
+required changes to the application code.
+
 ## Verification performed by Claude at each stage
 
 - `npx tsc --noEmit` — no type errors
@@ -89,11 +128,17 @@ chat.
   answer set (scored 5/100 overall, correctly identified as non-substantive) and a
   deliberately strong answer set (scored 91/100 overall), confirming the adaptive
   scoring and feedback generation behave as intended at both ends of the range.
+- A third full interview run performed by the user on the live Vercel deployment
+  (post session-persistence fix), scoring 91.2/100 across 12 questions and 6 curriculum
+  days with no session errors — confirming the fix in section 6 holds under real
+  serverless conditions, not just in theory.
 
 ## What Claude did not have access to
 
 Claude's sandboxed environment could not reach `generativelanguage.googleapis.com`, so
 no live Gemini API call was ever made or tested from Claude's side — all live-API
-behavior (including the errors in sections 3 and 4 above) was discovered and reported by
-the user running the app locally, then diagnosed and fixed by Claude from the error
-messages alone.
+behavior, including every error in sections 3, 4, and 6 above, was discovered and
+reported by the user (running locally, then live on Vercel), and diagnosed and fixed by
+Claude from error messages and screenshots alone. The final working state — both a full
+local run and a full live run on Vercel, including two end-to-end interviews with
+different score profiles — was confirmed by the user, not by Claude directly.
