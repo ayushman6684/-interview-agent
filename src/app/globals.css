@@ -1,0 +1,74 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #0b0e14;
+  --bg-elevated: #12161f;
+  --panel: #161b26;
+  --panel-border: #262d3d;
+  --ink: #e9e7e1;
+  --ink-muted: #96a0b5;
+  --ink-faint: #5b6478;
+  --signal: #e0a45c;
+  --signal-strong: #f0b96e;
+  --ok: #6fbf8b;
+  --warn: #d97757;
+  --paper: #edeae3;
+  --paper-ink: #14161a;
+
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+html {
+  background: var(--bg);
+}
+
+body {
+  background: radial-gradient(ellipse 1200px 600px at 50% -10%, #1a2030 0%, var(--bg) 55%);
+  color: var(--ink);
+  font-family: var(--font-body);
+  min-height: 100vh;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono {
+  font-family: var(--font-mono);
+}
+
+.grain-texture {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 3px 3px;
+}
+
+@keyframes signal-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+.signal-dot {
+  animation: signal-pulse 2s ease-in-out infinite;
+}
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.rise-in {
+  animation: rise-in 0.35s ease-out both;
+}
+
+::selection {
+  background: var(--signal);
+  color: #14161a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signal-dot, .rise-in {
+    animation: none !important;
+  }
+}
